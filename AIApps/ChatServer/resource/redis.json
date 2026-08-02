@@ -1,0 +1,15 @@
+{
+  "host": "localhost",
+  "port": 6379,
+  "password": "",
+  "db": 0,
+  "pool_size": 10,
+  "timeout": 5,
+  "cache": {
+    "session_ttl": 1800,
+    "user_cache_ttl": 600,
+    "chat_history_ttl": 3600,
+    "default_ttl": 300
+  },
+  "enabled": true
+}

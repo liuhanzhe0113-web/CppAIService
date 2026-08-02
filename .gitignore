@@ -1,0 +1,18 @@
+# Local secrets. Commit .env.example instead.
+.env
+.env.*
+!.env.example
+
+# Build and IDE output.
+build/
+out/
+cmake-build-*/
+.vs/
+*.obj
+*.o
+*.exe
+
+# Generated test reports and logs.
+*.log
+tests/performance/results/
+tests/e2e/results/

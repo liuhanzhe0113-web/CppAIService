@@ -1,0 +1,118 @@
+services:
+  # MySQL 数据库服务
+  mysql:
+    image: mysql:8.0
+    container_name: chat-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: 123456
+      MYSQL_DATABASE: ChatHttpServer
+      MYSQL_USER: chat_user
+      MYSQL_PASSWORD: chat_pass
+    ports:
+      - "${MYSQL_HOST_PORT:-13306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p123456"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - chat-network
+    command: --default-authentication-plugin=mysql_native_password
+
+  # Redis 缓存服务
+  redis:
+    image: redis:7.0
+    container_name: chat-redis
+    ports:
+      - "${REDIS_HOST_PORT:-16379}:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - chat-network
+
+  # RabbitMQ 消息队列服务
+  rabbitmq:
+    image: rabbitmq:3.11-management
+    container_name: chat-rabbitmq
+    ports:
+      - "${RABBITMQ_HOST_PORT:-15673}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: chat_user
+      RABBITMQ_DEFAULT_PASS: chat_pass
+    healthcheck:
+      test: ["CMD", "rabbitmqctl", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - chat-network
+
+  # 应用程序服务
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      network: host
+    container_name: chat-app
+    ports:
+      - "${APP_HOST_PORT:-8117}:8117"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_USER=chat_user
+      - DB_PASSWORD=chat_pass
+      - DB_NAME=ChatHttpServer
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=chat_user
+      - RABBITMQ_PASSWORD=chat_pass
+      - RABBITMQ_VHOST=/
+      - RABBITMQ_CONNECTION_POOL_SIZE=5
+      - RABBITMQ_CHAT_WORKERS=2
+      - RABBITMQ_IMAGE_WORKERS=2
+      - RABBITMQ_DB_WORKERS=2
+      # Compose reads secrets from the local .env file. Never place real
+      # credentials in this file or in the Docker image.
+      - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:?set DASHSCOPE_API_KEY in .env}
+      - Knowledge_Base_ID=${Knowledge_Base_ID:?set Knowledge_Base_ID in .env}
+      - DOUBAO_API_KEY=${DOUBAO_API_KEY:-}
+      - BAIDU_CLIENT_ID=${BAIDU_CLIENT_ID:-}
+      - BAIDU_CLIENT_SECRET=${BAIDU_CLIENT_SECRET:-}
+      - SERVER_PORT=8117
+      - LOG_LEVEL=INFO
+      - IMAGE_MODEL_PATH=/app/models/mobilenetv2/mobilenetv2-12.onnx
+      - IMAGE_LABEL_PATH=/app/models/mobilenetv2/imagenet_classes.txt
+    volumes:
+      - ./AIApps/ChatServer/resource:/app/AIApps/ChatServer/resource
+    restart: unless-stopped
+    networks:
+      - chat-network
+
+volumes:
+  mysql-data:
+    driver: local
+  redis-data:
+    driver: local
+
+networks:
+  chat-network:
+    driver: bridge
