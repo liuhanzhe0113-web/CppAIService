@@ -1,178 +1,235 @@
-#  C++ AI应用开发项目 - AI应用服务平台 第二版
+# CppAIService
 
-## API密钥配置
+一个基于 C++17 的 AI 应用服务项目，集成了大模型对话、RAG、ONNX 图像识别、RabbitMQ 异步任务分发、MySQL 持久化、Redis 缓存和 Docker Compose 部署。
 
-API密钥只从本机环境文件读取，不写入源代码或Docker镜像。首次部署时复制
-`.env.example`为`.env`，填写自己的`DASHSCOPE_API_KEY`；豆包和百度语音配置
-按需填写。`.env`已经被Git和Docker构建上下文忽略，请勿提交或分享该文件。
+## 项目简介
 
-配置完成后，启动方式保持不变：
+这是我围绕 C++ 后端开发、AI 能力接入和异步任务处理持续改造的个人工程实践项目。项目以 Muduo 网络库和自定义 HTTP 服务层为基础，将用户认证、多会话聊天、图像识别、缓存、消息队列与数据库持久化整合在同一个服务中。
+
+我在项目中重点完成了以下工作：
+
+- 使用 RabbitMQ 分发 AI 聊天、图像识别和数据库写入任务，降低耗时操作对 HTTP 请求线程的阻塞。
+- 接入阿里云百炼通义千问、百炼 RAG 应用和豆包模型，并使用策略模式与注册式工厂统一模型选择。
+- 集成 ONNX Runtime、OpenCV 和 MobileNetV2，实现 ImageNet-1K 图像分类。
+- 使用 MySQL 持久化用户和聊天消息，应用重启后可重新加载会话及历史记录。
+- 使用 Redis 缓存认证与聊天数据，减少重复数据库查询。
+- 将 API Key 移出源代码，通过本地 `.env` 注入容器，避免密钥进入 Git 和 Docker 镜像。
+- 编写 C++ 端到端验收程序和 HTTP 压测工具，保存注册、登录、真实对话、异步落库及重启恢复的测试结果。
+
+## 核心功能
+
+- 用户注册、登录、退出与 Cookie Session 认证。
+- 单用户多会话聊天、会话列表、历史查询与会话删除。
+- 通义千问、豆包、百炼 RAG 等 AI 策略切换。
+- 配置驱动的工具调用扩展。
+- RabbitMQ 请求/应答与异步写库任务。
+- MobileNetV2 ONNX 本地图像识别。
+- 百度语音合成接口。
+- MySQL 数据持久化与 Redis 缓存。
+- Docker Compose 一键启动应用及依赖服务。
+- C++17 端到端测试与并发压测。
+
+## 技术栈
+
+| 分类 | 技术 |
+| --- | --- |
+| 开发语言 | C++17 |
+| 网络服务 | Muduo、自定义 HTTP Router/Middleware/Session |
+| AI 接入 | DashScope 通义千问、百炼 RAG、豆包 |
+| 本地推理 | ONNX Runtime、OpenCV、MobileNetV2 |
+| 消息队列 | RabbitMQ、SimpleAmqpClient、rabbitmq-c |
+| 数据存储 | MySQL 8.0、Redis 7.0 |
+| 第三方通信 | libcurl、OpenSSL、nlohmann/json |
+| 构建部署 | CMake、Docker、Docker Compose、Ubuntu 22.04 |
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    Client["浏览器或 HTTP 客户端"] --> Server["C++ HTTP / ChatServer"]
+    Server <--> Redis["Redis 缓存"]
+    Server --> MQ["RabbitMQ"]
+    MQ --> ChatWorker["AI 聊天 Worker"]
+    MQ --> ImageWorker["图像识别 Worker"]
+    MQ --> DBWorker["数据库写入 Worker"]
+    ChatWorker --> CloudAI["通义千问 / 百炼 RAG / 豆包"]
+    ImageWorker --> ONNX["ONNX Runtime + MobileNetV2"]
+    DBWorker --> MySQL["MySQL"]
+    MySQL --> Restore["启动时恢复会话和历史"]
+    Restore --> Server
+```
+
+RabbitMQ 使用统一 JSON 任务信封：
+
+| 队列 | 任务类型 | 处理方式 |
+| --- | --- | --- |
+| `ai.chat.tasks` | `ai.chat` | RPC 请求/应答，默认超时 120 秒 |
+| `ai.image.tasks` | `ai.image` | RPC 请求/应答，默认超时 60 秒 |
+| `database.write.tasks` | `database.write` | 聊天消息异步落库，注册写入使用 RPC |
+
+任务队列声明为 durable，消息使用 persistent 投递，消费者成功处理后手动 ACK。更详细的任务格式见 [RabbitMQ 任务分发说明](docs/RABBITMQ_TASKS.md)。
+
+## 快速开始
+
+### 1. 环境要求
+
+- Linux 或 Ubuntu 虚拟机
+- Docker
+- Docker Compose V2
+- 可访问所配置 AI 服务的网络
+
+### 2. 配置环境变量
+
+在项目根目录复制示例文件：
+
+```bash
+cp .env.example .env
+```
+
+编辑 `.env`，至少填写：
+
+```dotenv
+DASHSCOPE_API_KEY=你的百炼API-Key
+Knowledge_Base_ID=你的百炼RAG应用ID
+```
+
+如果需要使用豆包或百度语音，再填写对应的可选配置：
+
+```dotenv
+DOUBAO_API_KEY=
+BAIDU_CLIENT_ID=
+BAIDU_CLIENT_SECRET=
+```
+
+`.env` 和 `.env.save` 已被 Git 与 Docker 构建上下文忽略，不要将真实密钥写入 `.env.example`、源代码或提交记录。
+
+### 3. 启动服务
+
+启动方式保持为：
 
 ```bash
 docker compose up -d
 ```
 
-如果密钥缺失或仍为占位值，Compose或应用会明确报错，同时不会把密钥内容
-输出到日志。已经进入提交历史或发到公开位置的旧密钥必须在供应商控制台撤销
-并重新生成，仅从当前文件中删除并不能让旧密钥失效。
+首次构建或修改 C++ 代码后，可以执行：
 
-> **本项目目前只在[知识星球](https://programmercarl.com/other/kstar.html)答疑并维护**。
+```bash
+docker compose up -d --build
+```
 
-在9月份我们发布了[C++AI应用服务平台（第一版）](https://programmercarl.com/other/project_http_ai.html) 这个项目。
+查看服务状态和应用日志：
 
-当然刚发布，第二版就已经在路上了。
+```bash
+docker compose ps
+docker compose logs -f app
+```
 
-**现在AI应用服务平台第二版（C++），正式发布**！
+### 4. 访问地址
 
-这次，在自研 [C++ HTTP 框架](https://programmercarl.com/other/project_http.html)上，**把多模型对话、RAG、轻量级 MCP、ASR/TTS、图像识别、消息队列异步化、会话多租户化 全部落地，并用策略模式 + 注册式工厂把“接什么模型、怎么调用、能否用工具”彻底解耦**。
+| 服务 | 默认地址或端口 |
+| --- | --- |
+| Web 应用 | `http://localhost:8117` |
+| MySQL | `localhost:13306` |
+| Redis | `localhost:16379` |
+| RabbitMQ Broker | `localhost:15673` |
+| RabbitMQ 管理页面 | `http://localhost:15672` |
 
-第二版不是简单加功能，而是把AI 应用工程化做深做透。
+RabbitMQ Compose 开发账号为 `chat_user`，密码为 `chat_pass`。这些是本地开发默认值，对外部署前应修改数据库和消息队列凭据，并限制相关端口的访问范围。
 
-相对于[第一版](https://programmercarl.com/other/project_http_ai.html)，第二版我们优化了这些内容。
+宿主机端口可在 `.env` 中通过 `APP_HOST_PORT`、`MYSQL_HOST_PORT`、`REDIS_HOST_PORT`、`RABBITMQ_HOST_PORT` 和 `RABBITMQ_MANAGEMENT_PORT` 覆盖。
 
-![一图看懂优化点](https://file1.kamacoder.com/i/web/2025-10-14_16-51-35.jpg)
+### 5. 停止服务
 
-## 第二版核心技术点：
+```bash
+docker compose down
+```
 
-- **多模型适配（Strategy + Factory）**：统一抽象 `AIStrategy`，一键切换 **阿里百炼 / 百炼-RAG / 豆包 /（预留）本地 LLaMA/llama.cpp、GGUF**。
-- **轻量级 MCP 思想落地**：通过 **配置化工具注册（`AIToolRegistry`）+ Prompt 协议化** 实现“模型判断→工具调用→二次回答”的 **两段式推理**，对齐 **Model Context Protocol** 的核心理念。
-- **RAG 检索增强**：解析→分块→嵌入→ANN 检索（Faiss/Milvus 预留）→可选重排→**带引用回答**，支持 **知识库 ID** 配置化接入。
-- **多会话管理**：从 **单用户单会话** 升级为 **单用户多会话**，`unordered_map<userId, map<sessionId, AIHelper>>` 精准隔离上下文。
-- **语音链路（ASR/TTS）**：集成 **百度 TTS**（任务创建→轮询→回传 URL），ASR 接口封装预留；支持 **参数化语速/音色**。
-- **异步化与可靠性**：**RabbitMQ** 承载持久化写库，前台 **同步写内存、异步入库**，避免主线程阻塞；幂等/重试机制可扩展。
-- **全链路可维护**：`AIHelper` 重构，**对话/模型切换/消息入库** 一步到位；**配置驱动（`config.json`）** 管理工具清单与 Prompt 模板。
-- **容器化交付**：**独立 v1/v2 Docker 镜像**，MySQL + RabbitMQ 一键拉起；环境一致、上手即跑。
+该命令保留 MySQL 和 Redis 数据卷。如需同时删除本地持久化数据，可执行 `docker compose down -v`，但该操作会清空现有数据。
 
-## 本项目视频演示
+## 主要接口
 
-![image](https://file1.kamacoder.com/i/web/2025-11-07_11-28-19.jpg)
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/`、`/entry` | 登录与注册入口 |
+| `POST` | `/register` | 用户注册 |
+| `POST` | `/login` | 用户登录并建立 Session |
+| `POST` | `/user/logout` | 退出登录 |
+| `GET` | `/chat` | 聊天页面 |
+| `POST` | `/chat/send-new-session` | 创建会话并发送第一条消息 |
+| `POST` | `/chat/send` | 在已有会话中发送消息 |
+| `GET` | `/chat/sessions` | 查询当前用户会话列表 |
+| `POST` | `/chat/history` | 查询指定会话历史 |
+| `DELETE` | `/chat/session` | 删除指定会话 |
+| `POST` | `/chat/tts` | 语音合成 |
+| `GET` | `/upload` | 图像识别页面 |
+| `POST` | `/upload/send` | 提交 Base64 图像识别任务 |
 
-![image](https://file1.kamacoder.com/i/web/2025-11-07_11-28-53.jpg)
+除登录、注册和静态入口外，业务接口需要有效的登录 Session。
 
-![image](https://file1.kamacoder.com/i/web/2025-11-07_11-29-21.jpg)
+## 测试与验证
 
-## 为什么市面上没有C++ AI应用项目？
+### 端到端验收
 
-大家会发现市面上，很少有 C++ AI应用开发的项目教程。
+在 Ubuntu 项目根目录运行：
 
-因为C++ 没有成熟的 AI 框架封装（如 LangChain、FastAPI 那种现成的 SDK）。
+```bash
+chmod +x tests/e2e/run_chat_persistence_e2e.sh
+./tests/e2e/run_chat_persistence_e2e.sh
+```
 
-相对于Java ，**Spring AI 在 Spring Boot 基础上已经封装的 各种AI 应用层框架**。
+测试会自动完成以下链路：
 
-可以一行配置 即可接入 ChatGPT、Claude、通义、文心等；
+```text
+Docker Compose 启动
+→ 注册并验证 MySQL 用户记录
+→ 登录并获取 Session Cookie
+→ 通过 RabbitMQ 完成真实 AI 对话
+→ 验证问题和回答异步写入 MySQL
+→ 重启应用并清理 Redis 认证缓存
+→ 重新登录并从 MySQL 恢复会话及历史
+→ 清理测试数据
+```
 
-还支持 Prompt 模板、工具调用（Function Calling）、RAG、向量检索；内置安全、配置、日志、监控体系；等等
+最近一次本地验收中，以上 14 个检查项全部通过。测试脚本和输出格式见 [端到端测试说明](tests/e2e/README.md)。
 
+### C++ HTTP 压测
 
-还能无缝集成 Spring Cloud、Spring Security、Redis、MySQL。
+项目提供基于 C++17 和 libcurl 的 `http_load_test`。默认对只读接口 `GET /entry` 进行 2 秒预热，并依次执行 1、10、25、50 并发测试。
 
-换句话说： Spring AI 把“大模型调用”当作一种新的 Bean，让 Java 工程师能像调接口一样玩 AI。
+最近一次 Ubuntu 虚拟机本地测试结果：
 
-大家看过的 不少 包装了各种高大上的名字的java项目，其实就是在 Spring AI 里的一个配置而已。
+| 并发 | 请求数 | RPS | 错误率 | 平均延迟 | P95 | P99 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,932 | 2,693.142 | 0.0% | 0.369 ms | 0.586 ms | 0.916 ms |
+| 10 | 135,105 | 13,509.151 | 0.0% | 0.737 ms | 1.354 ms | 1.910 ms |
+| 25 | 142,977 | 14,294.133 | 0.0% | 1.745 ms | 3.399 ms | 4.596 ms |
+| 50 | 154,429 | 15,435.538 | 0.0% | 3.234 ms | 6.285 ms | 8.696 ms |
 
-而C++ 没有这种生态，以至于，大家在网上 基本找不到 C++ ai应用开发的教程。
+该数据只代表本地虚拟机环境下的只读 HTTP 入口性能，不代表外部大模型接口或数据库写入吞吐量。编译、运行和固定结果文件说明见 [C++ 压测文档](tests/performance/README.md)。
 
-因为啥都要自己写，一步一步自己造轮子，难度就上了一个台阶。
+## 项目结构
 
-
-## 架构图
-
-![](https://file1.kamacoder.com/i/web/2025-10-15_16-19-50.jpg)
-
-架构图展示了 自研 [C++ HTTP 服务框架](https://programmercarl.com/other/project_http.html) 如何将 AI 模型调用、图像识别、消息队列、数据库存储与多厂商模型 API 进行解耦，实现了高性能、可扩展、可私有化部署的 AI 应用平台。
-
-整个系统从上到下可分为四层：
-
-* 客户端层	用户通过 Web / 命令行 / 其他 SDK 发起请求（例如 AI 聊天、文档问答、图像识别等）
-* 业务服务层（C++ 框架核心）	提供对话服务、图像识别服务、用户管理服务，是整个平台的核心逻辑层
-* 数据与消息层	负责业务数据的存储、异步任务的转发与缓冲，提升系统稳定性与并发性能
-* 推理与第三方平台层	对接多家 AI 大模型（阿里云、百度智能云、火山引擎等）以及本地推理引擎（ONNXRuntime）
-
-## 流程图
-
-![](https://file1.kamacoder.com/i/web/2025-10-15_16-22-16.jpg)
-
-展示了整个系统从 客户端请求 → ChatServer 业务调度 → 多模型调用 → 异步消息入库 的全链路流程
-
-一、总体架构思路
-
-该系统基于[自研的 C++ HTTP 服务框架](https://programmercarl.com/other/project_http.html) 构建，是一个支持：
-
-* 多模型接入（GPT / 通义 / 豆包 / 百炼 / 百川）
-* 图像识别（ONNX + OpenCV）
-* 语音识别与合成（ASR/TTS）
-* 异步消息入库（RabbitMQ）
-* 多会话管理
-* MCP 工具协议化
-
-的完整 AI 应用服务平台。
-
-系统核心是 ChatServer，它负责：
-
-* 接收客户端请求；
-* 调用对应业务 Handler；
-* 根据类型分发到不同 AI 模块（聊天、图像识别、语音）；
-* 将结果异步入库或交由队列处理。
-
-## 做完这个项目你将收获什么？
-
-这个项目足够稀缺！
-
-当前 99% 的 AI 应用项目都是 Java / Python 实现的，而本项目使用 纯 C++ 构建完整 AI 服务平台。
-
-做完这个项目，你可以学会
-
-* **独立完成 C++ + 大模型 + RAG + 多模态 全链路开发**；
-* **理解底层 HTTP、线程池、异步消息、模型推理之间的真实数据流**；
-* **把“C++ 系统能力”和“AI 应用能力”结合在一起**。
-
-更具体一些，你会真正理解一个 AI 平台的完整架构：
-
-* 如何在 C++ 框架中封装 多模型策略层（GPT、通义、豆包、百炼）；
-* 如何实现类似 MCP（Model Context Protocol） 的上下文管理；
-* 如何用 RabbitMQ + 线程池 做异步入库和任务调度；
-* 如何接入 语音识别（ASR）+ 语音合成（TTS）；
-* 如何集成本地 ONNX 模型推理；
-* 如何设计 多会话隔离与上下文管理；
-* 如何让一个 AI 服务同时支持 云端模型与本地推理 模式。
-
-## 更详细内容
-
-本项目专栏和代码依然是只分享在[知识星球](https://programmercarl.com/other/kstar.html)里。
-
-详细的 各个文件的讲解：
-
-![](https://file1.kamacoder.com/i/web/2025-10-15_16-50-14.jpg)
-
-流程讲解：
-
-![](https://file1.kamacoder.com/i/web/2025-10-15_16-51-10.jpg)
-
-
-AI开发的各种细节
-
-![](https://file1.kamacoder.com/i/web/2025-10-15_17-21-26.jpg)
-
-项目难点强调：
-
-![](https://file1.kamacoder.com/i/web/2025-10-15_17-22-38.jpg)
-
-
-简历写法，做完项目可以直接写到简历上。
-
-![](https://file1.kamacoder.com/i/web/2025-10-15_17-24-19.jpg)
-
-那这个项目面试，都会有哪些问题，如何回答，都列出来了
-
-![](https://file1.kamacoder.com/i/web/2025-10-15_17-25-44.jpg)
-
-## 答疑
-
-本项目在[知识星球](https://programmercarl.com/other/kstar.html)里为 文字专栏形式，大家不用担心，看不懂，星球里每个项目有专属答疑群，任何问题都可以在群里问，都会得到解答：
-
-![](https://file1.kamacoder.com/i/web/2025-09-26_11-30-13.jpg)
-
-
-## 获取本项目专栏
-
-**本文档仅为星球内部专享，大家可以加入[知识星球](https://programmercarl.com/other/kstar.html)里获取，在星球置顶一**
+```text
+CppAIService/
+├── AIApps/ChatServer/       # 聊天业务、AI 策略、Handler 和前端资源
+├── HttpServer/              # HTTP、路由、中间件、Session、Redis 与数据库工具
+├── docker/mysql/            # MySQL 初始化脚本
+├── docs/                    # RabbitMQ 等设计说明
+├── models/mobilenetv2/      # ONNX 模型与 ImageNet 标签
+├── tests/e2e/               # C++ 端到端验收测试
+├── tests/performance/       # C++ HTTP 压测工具
+├── CMakeLists.txt           # CMake 构建配置
+├── Dockerfile               # 应用构建镜像
+└── docker-compose.yaml      # 应用及基础设施编排
+```
+
+## 安全说明
+
+- 真实 API Key 只保存在本地 `.env` 中。
+- 如果密钥曾进入提交历史或公开页面，应立即在供应商控制台撤销并重新生成。
+- Compose 文件中的数据库与 RabbitMQ 密码仅用于本地开发，生产部署必须替换。
+- 不建议将 MySQL、Redis 和 RabbitMQ Broker 端口直接暴露到公网。
+
+## License
+
+许可证信息见 [LICENSE](LICENSE)。
